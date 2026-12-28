@@ -1,8 +1,8 @@
 package routers
 
 import (
-	"github.com/astaxie/beego"
-	"github.com/astaxie/beego/context/param"
+    "github.com/astaxie/beego"
+    "github.com/astaxie/beego/context/param"
 )
 
 func init() {
@@ -48,6 +48,15 @@ func init() {
             Method: "PutAcademicSpaceAssignPeriod",
             Router: "/hijos/asignar-periodo",
             AllowHTTPMethods: []string{"put"},
+            MethodParams: param.Make(),
+            Filters: nil,
+            Params: nil})
+
+    beego.GlobalControllerRouter["github.com/udistrital/espacio_academico_mid/controllers:EspaciosAcademicosController"] = append(beego.GlobalControllerRouter["github.com/udistrital/espacio_academico_mid/controllers:EspaciosAcademicosController"],
+        beego.ControllerComments{
+            Method: "PostEspacioAcademico",
+            Router: "/",
+            AllowHTTPMethods: []string{"post"},
             MethodParams: param.Make(),
             Filters: nil,
             Params: nil})
