@@ -15,6 +15,8 @@ func init() {
 
 	ns := beego.NewNamespace("/v1",
 		beego.NSNamespace("/espacios-academicos",
+			beego.NSRouter("", &controllers.EspaciosAcademicosController{}, "post:PostEspacioAcademico"),
+			beego.NSRouter("/", &controllers.EspaciosAcademicosController{}, "post:PostEspacioAcademico"),
 			beego.NSInclude(
 				&controllers.EspaciosAcademicosController{},
 			),

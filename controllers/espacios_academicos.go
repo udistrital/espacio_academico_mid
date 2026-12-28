@@ -17,6 +17,7 @@ type EspaciosAcademicosController struct {
 // URLMapping ...
 func (c *EspaciosAcademicosController) URLMapping() {
 	c.Mapping("GetAcademicSpacesByProject", c.GetAcademicSpacesByProject)
+	c.Mapping("PostEspacioAcademico", c.PostEspacioAcademico)
 	c.Mapping("PutAcademicSpaceAssignPeriod", c.PutAcademicSpaceAssignPeriod)
 	c.Mapping("GetEspacioAcademico", c.GetEspacioAcademico)
 	c.Mapping("GetGruposDeEspacioAcademicoPorPeriodo", c.GetGruposDeEspacioAcademicoPorPeriodo)
@@ -67,6 +68,22 @@ func (c *EspaciosAcademicosController) PutAcademicSpaceAssignPeriod() {
 	*/
 	dataBody := c.Ctx.Input.RequestBody
 	resultado := services.PutAcademicSpaceAssignPeriod(dataBody)
+	c.Data["json"] = resultado
+	c.Ctx.Output.SetStatus(resultado.Status)
+	c.ServeJSON()
+}
+
+// PostEspacioAcademico...
+// @Title PostEspacioAcademico
+// @Description genera los códigos y crea un espacio académico en el CRUD
+// @Param body body {} true "Datos del espacio académico; código y abreviación se generan en el MID"
+// @Success 201 {}
+// @Failure 400 body inválido o nombre sin palabras útiles
+// @router / [post]
+func (c *EspaciosAcademicosController) PostEspacioAcademico() {
+	defer errorhandler.HandlePanic(&c.Controller)
+
+	resultado := services.PostEspacioAcademico(c.Ctx.Input.RequestBody)
 	c.Data["json"] = resultado
 	c.Ctx.Output.SetStatus(resultado.Status)
 	c.ServeJSON()
