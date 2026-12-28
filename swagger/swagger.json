@@ -8,6 +8,34 @@
     },
     "basePath": "/v1",
     "paths": {
+        "/espacios-academicos/": {
+            "post": {
+                "tags": [
+                    "espacios-academicos"
+                ],
+                "description": "genera los códigos y crea un espacio académico en el CRUD",
+                "operationId": "EspaciosAcademicosController.PostEspacioAcademico",
+                "parameters": [
+                    {
+                        "in": "body",
+                        "name": "body",
+                        "description": "Datos del espacio académico; código y abreviación se generan en el MID",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/{}"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "{}"
+                    },
+                    "400": {
+                        "description": "body inválido o nombre sin palabras útiles"
+                    }
+                }
+            }
+        },
         "/espacios-academicos/activar/{grupo_id}": {
             "get": {
                 "tags": [

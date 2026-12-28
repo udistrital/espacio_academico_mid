@@ -15,6 +15,7 @@ func GetAcademicSpacesByQuery(query string) (any, error) {
 	var resSpaces interface{}
 	urlAcademicSpaces := beego.AppConfig.String("EspaciosAcademicosService") +
 		"espacio-academico?" + query
+		fmt.Println("URL ESPACIOS ACADEMICOS: ", urlAcademicSpaces)
 	if errSpace := request.GetJson(urlAcademicSpaces, &resSpaces); errSpace == nil {
 		if resSpaces.(map[string]interface{})["Data"] != nil {
 			return resSpaces.(map[string]interface{})["Data"], nil

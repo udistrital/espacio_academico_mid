@@ -3,9 +3,13 @@ package services
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"reflect"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
+	"unicode"
 
 	"github.com/astaxie/beego"
 	"github.com/astaxie/beego/logs"
@@ -15,6 +19,7 @@ import (
 	"github.com/udistrital/utils_oas/request"
 	"github.com/udistrital/utils_oas/requestresponse"
 	"golang.org/x/sync/errgroup"
+	"golang.org/x/text/unicode/norm"
 )
 
 // FUNCIONES PRINCIPALES
@@ -429,4 +434,296 @@ func ActivarGrupoEspacioAcademico(grupoId string) requestresponse.APIResponse {
 	}
 
 	return requestresponse.APIResponseDTO(true, 200, grupoPut["Data"], "")
+}
+
+func PostEspacioAcademico(data []byte) requestresponse.APIResponse {
+	var spaceBody map[string]interface{}
+	if err := json.Unmarshal(data, &spaceBody); err != nil {
+		return requestresponse.APIResponseDTO(false, 400, nil, "El body no contiene JSON válido")
+	}
+
+	name, ok := spaceBody["nombre"].(string)
+	if !ok || strings.TrimSpace(name) == "" {
+		return requestresponse.APIResponseDTO(false, 400, nil, "El campo nombre es obligatorio")
+	}
+	planIDValue, exists := spaceBody["plan_estudio_id"]
+	planID := fmt.Sprint(planIDValue)
+	if !exists || planIDValue == nil || planID == "" || planID == "<nil>" {
+		return requestresponse.APIResponseDTO(false, 400, nil, "El campo plan_estudio_id es obligatorio")
+	}
+
+	planQuery := "query=" + url.QueryEscape("plan_estudio_id:"+planID) +
+		"&fields=prefijo_plan,consecutivo,codigo_abreviacion&limit=0"
+	planSpaces, err := getAcademicSpaceRecords(planQuery)
+	if err != nil {
+		logs.Error("Error consultando espacios del plan de estudio: %v", err)
+		return requestresponse.APIResponseDTO(false, 502, nil, "No fue posible consultar los espacios del plan de estudio")
+	}
+
+	prefix := findPlanPrefix(planSpaces)
+	if prefix == "" {
+		allPrefixes, err := getAcademicSpaceRecords("fields=prefijo_plan&limit=0")
+		if err != nil {
+			logs.Error("Error consultando prefijos de planes de estudio: %v", err)
+			return requestresponse.APIResponseDTO(false, 502, nil, "No fue posible generar el prefijo del plan de estudio")
+		}
+		prefix = nextPlanPrefix(allPrefixes)
+	}
+
+	consecutive := nextConsecutive(planSpaces)
+	abbreviation, err := generateAbbreviation(name, consecutive, existingAbbreviations(planSpaces))
+	if err != nil {
+		return requestresponse.APIResponseDTO(false, 400, nil, err.Error())
+	}
+	spaceBody["codigo"] = fmt.Sprintf("%s%04d", prefix, consecutive)
+	spaceBody["codigo_abreviacion"] = abbreviation
+	spaceBody["prefijo_plan"] = prefix
+	spaceBody["consecutivo"] = consecutive
+
+	urlAcademicSpaces := beego.AppConfig.String("EspaciosAcademicosService") + "espacio-academico"
+	var response map[string]interface{}
+	if err := helpers.SendJson(urlAcademicSpaces, "POST", &response, spaceBody); err != nil {
+		logs.Error("Error enviando espacio académico al CRUD: %v", err)
+		return requestresponse.APIResponseDTO(false, 502, nil, "Error al crear el espacio académico en el CRUD")
+	}
+	if response == nil {
+		return requestresponse.APIResponseDTO(false, 502, nil, "El CRUD devolvió una respuesta vacía")
+	}
+	if success, ok := response["Success"].(bool); !ok || !success {
+		status := responseStatus(response["Status"], 400)
+		if status < 400 {
+			status = 400
+		}
+		message := fmt.Sprintf("%v", response["Message"])
+		logs.Error("El CRUD rechazó la creación del espacio académico: %s", message)
+		return requestresponse.APIResponseDTO(false, status, response["Data"], message)
+	}
+
+	status := responseStatus(response["Status"], 201)
+	return requestresponse.APIResponseDTO(true, status, response["Data"], response["Message"])
+}
+
+func getAcademicSpaceRecords(query string) ([]map[string]interface{}, error) {
+	response, err := utils.GetAcademicSpacesByQuery(query)
+	if err != nil {
+		return nil, err
+	}
+	spaces, ok := response.([]interface{})
+	if !ok {
+		return nil, fmt.Errorf("respuesta inválida del CRUD de espacios académicos")
+	}
+	records := make([]map[string]interface{}, 0, len(spaces))
+	for _, space := range spaces {
+		record, ok := space.(map[string]interface{})
+		if !ok {
+			return nil, fmt.Errorf("registro de espacio académico inválido")
+		}
+		records = append(records, record)
+	}
+	return records, nil
+}
+
+func responseStatus(value interface{}, fallback int) int {
+	status, err := strconv.Atoi(fmt.Sprint(value))
+	if err != nil || status < 100 || status > 599 {
+		return fallback
+	}
+	return status
+}
+
+func findPlanPrefix(spaces []map[string]interface{}) string {
+	for _, space := range spaces {
+		if prefix, ok := space["prefijo_plan"].(string); ok && prefix != "" {
+			return prefix
+		}
+	}
+	return ""
+}
+
+func nextConsecutive(spaces []map[string]interface{}) int {
+	maximum := 0
+	for _, space := range spaces {
+		var consecutive int
+		switch value := space["consecutivo"].(type) {
+		case float64:
+			consecutive = int(value)
+		case int:
+			consecutive = value
+		case string:
+			consecutive, _ = strconv.Atoi(value)
+		}
+		if consecutive > maximum {
+			maximum = consecutive
+		}
+	}
+	return maximum + 1
+}
+
+func existingAbbreviations(spaces []map[string]interface{}) []string {
+	abbreviations := make([]string, 0, len(spaces))
+	for _, space := range spaces {
+		if abbreviation, ok := space["codigo_abreviacion"].(string); ok {
+			abbreviations = append(abbreviations, abbreviation)
+		}
+	}
+	return abbreviations
+}
+
+func nextPlanPrefix(spaces []map[string]interface{}) string {
+	maximum := 0
+	width := 3
+	for _, space := range spaces {
+		prefix, ok := space["prefijo_plan"].(string)
+		if !ok || !isDigits(prefix) {
+			continue
+		}
+		value, err := strconv.Atoi(prefix)
+		if err != nil {
+			continue
+		}
+		if value > maximum {
+			maximum = value
+		}
+		if len(prefix) > width {
+			width = len(prefix)
+		}
+	}
+	return fmt.Sprintf("%0*d", width, maximum+1)
+}
+
+var abbreviationStopWords = map[string]struct{}{
+	"DE": {}, "DEL": {}, "LA": {}, "LAS": {}, "EL": {}, "LOS": {},
+	"Y": {}, "E": {}, "EN": {}, "A": {}, "PARA": {}, "CON": {}, "POR": {},
+}
+
+var romanNumberPattern = regexp.MustCompile(`^(M{0,3})(CM|CD|D?C{0,3})(XC|XL|L?X{0,3})(IX|IV|V?I{0,3})$`)
+
+func generateAbbreviation(name string, consecutive int, existing []string) (string, error) {
+	words := normalizeName(name)
+	if len(words) == 0 {
+		return "", fmt.Errorf("el nombre debe contener al menos una palabra útil para generar la abreviación")
+	}
+	suffix := consecutive
+	explicitLevel := false
+	last := words[len(words)-1]
+	if isDigits(last) {
+		if number, err := strconv.ParseInt(last, 10, 64); err == nil && number <= 9007199254740991 {
+			suffix = int(number)
+			explicitLevel = true
+			words = words[:len(words)-1]
+		}
+	} else if number, ok := romanToNumber(last); ok {
+		suffix = number
+		explicitLevel = true
+		words = words[:len(words)-1]
+	}
+
+	usefulWords := make([]string, 0, len(words))
+	for _, word := range words {
+		if _, stopWord := abbreviationStopWords[word]; !stopWord {
+			usefulWords = append(usefulWords, word)
+		}
+	}
+
+	var root string
+	switch len(usefulWords) {
+	case 0:
+		return "", fmt.Errorf("el nombre debe contener al menos una palabra útil para generar la abreviación")
+	case 1:
+		length := 6
+		if explicitLevel {
+			length = 4
+		}
+		root = truncateWord(usefulWords[0], length)
+	case 2:
+		root = truncateWord(usefulWords[0], 4) + truncateWord(usefulWords[1], 3)
+	default:
+		root = truncateWord(usefulWords[0], 3) +
+			truncateWord(usefulWords[1], 2) +
+			truncateWord(usefulWords[2], 2)
+	}
+
+	for abbreviationHasLevel(root, suffix, existing) {
+		suffix++
+	}
+	return fmt.Sprintf("%s%d", root, suffix), nil
+}
+
+func normalizeName(name string) []string {
+	normalized := strings.ToUpper(norm.NFD.String(name))
+	var builder strings.Builder
+	for _, character := range normalized {
+		switch {
+		case unicode.Is(unicode.Mn, character):
+			continue
+		case character >= 'A' && character <= 'Z':
+			builder.WriteRune(character)
+		case character >= '0' && character <= '9':
+			builder.WriteRune(character)
+		default:
+			builder.WriteByte(' ')
+		}
+	}
+	return strings.Fields(builder.String())
+}
+
+func abbreviationHasLevel(root string, level int, existing []string) bool {
+	for _, abbreviation := range existing {
+		normalized := strings.ToUpper(strings.TrimSpace(abbreviation))
+		if !strings.HasPrefix(normalized, root) {
+			continue
+		}
+		suffix := normalized[len(root):]
+		if isDigits(suffix) {
+			number, err := strconv.Atoi(suffix)
+			if err == nil && number == level {
+				return true
+			}
+		} else if number, ok := romanToNumber(suffix); ok && number == level {
+			return true
+		}
+	}
+	return false
+}
+
+func romanToNumber(roman string) (int, bool) {
+	if roman == "" || !romanNumberPattern.MatchString(roman) {
+		return 0, false
+	}
+	values := map[rune]int{
+		'I': 1, 'V': 5, 'X': 10, 'L': 50, 'C': 100, 'D': 500, 'M': 1000,
+	}
+	total := 0
+	for index, character := range roman {
+		value := values[character]
+		nextValue := 0
+		if index+1 < len(roman) {
+			nextValue = values[rune(roman[index+1])]
+		}
+		if value < nextValue {
+			total -= value
+		} else {
+			total += value
+		}
+	}
+	return total, true
+}
+
+func isDigits(value string) bool {
+	if value == "" {
+		return false
+	}
+	for _, character := range value {
+		if character < '0' || character > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func truncateWord(word string, length int) string {
+	if len(word) > length {
+		return word[:length]
+	}
+	return word
 }
