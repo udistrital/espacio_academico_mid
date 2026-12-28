@@ -15,7 +15,7 @@ func GetAcademicSpacesByQuery(query string) (any, error) {
 	var resSpaces interface{}
 	urlAcademicSpaces := beego.AppConfig.String("EspaciosAcademicosService") +
 		"espacio-academico?" + query
-		fmt.Println("URL ESPACIOS ACADEMICOS: ", urlAcademicSpaces)
+	fmt.Println("URL ESPACIOS ACADEMICOS: ", urlAcademicSpaces)
 	if errSpace := request.GetJson(urlAcademicSpaces, &resSpaces); errSpace == nil {
 		if resSpaces.(map[string]interface{})["Data"] != nil {
 			return resSpaces.(map[string]interface{})["Data"], nil
@@ -35,6 +35,6 @@ func UpdateAcademicSpace(id string, spaceData interface{}) (map[string]interface
 	if errUpdate := helpers.SendJson(urlAcademicSpaces, "PUT", &updatedSpace, spaceData); errUpdate == nil {
 		return updatedSpace["Data"].(map[string]interface{}), nil
 	} else {
-		return nil, fmt.Errorf(fmt.Sprintf("Error actualizando espacio académico %v", id))
+		return nil, fmt.Errorf("Error actualizando espacio académico %v", id)
 	}
 }

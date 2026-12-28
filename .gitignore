@@ -16,8 +16,6 @@ swagger/images/
 swagger/lang/
 swagger/lib/
 sga_espacio_academico_mid.exe
-go.mod
-go.sum
 commentsRouter__*
 .env
 espacio_academico_mid
